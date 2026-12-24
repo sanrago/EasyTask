@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<h1>Корзина</h1>{% for p in plans %}<article><h2>{{ p.name }}</h2><p>{{ p.price }} ₽</p></article>{% else %}<p>Корзина пуста</p>{% endfor %}<h2>Итого: {{ total }} ₽</h2>{% endblock %}
