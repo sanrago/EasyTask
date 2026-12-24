@@ -3,6 +3,8 @@ import secrets
 from pathlib import Path
 from flask import Flask, render_template, request, redirect, url_for, session, abort, flash
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import generate_password_hash, check_password_hash
 
 SORTS = {'cheap': 'price ASC', 'expensive': 'price DESC', 'name': 'name ASC'}
@@ -35,7 +37,7 @@ def create_app(database=None):
 
     @app.context_processor
     def context():
-        return {'user': current_user()}
+        return {'user': None if request.environ.get('easytask.error') else current_user()}
 
     @app.get('/')
     def index():
@@ -43,6 +45,8 @@ def create_app(database=None):
         maximum = request.args.get('max', '')
         sql = 'SELECT * FROM subscriptions WHERE (lower(name) LIKE lower(:q) OR description LIKE :q)'
         params = {'q': '%' + q + '%'}
+        if maximum and not valid_price(maximum):
+            flash('Введите корректную максимальную цену от 0 до 1000000 ₽.', 'error')
         if maximum and valid_price(maximum):
             sql += ' AND price <= :max'
             params['max'] = int(maximum)
@@ -58,31 +62,38 @@ def create_app(database=None):
             if user and user['password_hash'] and check_password_hash(user['password_hash'], request.form.get('password','')):
                 session.clear()
                 session['user_id'] = user['id']
+                flash('Вы успешно вошли в аккаунт.', 'success')
                 return redirect(url_for('index'))
-            flash('Неверная почта или пароль')
+            flash('Неверная почта или пароль', 'error')
         return render_template('login.html')
 
     @app.post('/logout')
     def logout():
         session.clear()
+        flash('Вы вышли из аккаунта.', 'success')
         return redirect(url_for('index'))
 
     @app.post('/cart/<int:plan_id>')
     def add(plan_id):
         user = current_user()
         if not user:
+            flash('Сначала войдите в аккаунт.', 'error')
             return redirect(url_for('login'))
         with engine.begin() as db:
             if not db.execute(text('SELECT id FROM subscriptions WHERE id=:id'), {'id': plan_id}).first():
                 abort(404)
-            db.execute(text('INSERT OR IGNORE INTO cart_items(user_id, subscription_id) VALUES (:u,:p)'), {'u':user['id'], 'p':plan_id})
-        flash('Подписка в корзине')
+            result = db.execute(text('INSERT OR IGNORE INTO cart_items(user_id, subscription_id) VALUES (:u,:p)'), {'u':user['id'], 'p':plan_id})
+        if result.rowcount == 0:
+            flash('Эта подписка уже в корзине.', 'error')
+        else:
+            flash('Подписка в корзине', 'success')
         return redirect(url_for('cart'))
 
     @app.get('/cart')
     def cart():
         user = current_user()
         if not user:
+            flash('Сначала войдите в аккаунт.', 'error')
             return redirect(url_for('login'))
         with engine.connect() as db:
             plans = db.execute(text('SELECT s.* FROM subscriptions s JOIN cart_items c ON c.subscription_id=s.id WHERE c.user_id=:u'), {'u':user['id']}).mappings().all()
@@ -102,11 +113,43 @@ def create_app(database=None):
                 price = request.form.get('price')
                 if valid_price(price) and description:
                     db.execute(text('UPDATE subscriptions SET price=:price, description=:description WHERE id=:id'), {'price':int(price),'description':description,'id':plan_id})
-                    flash('Тариф обновлён')
+                    flash('Тариф обновлён', 'success')
                     return redirect(url_for('index'))
-                flash('Введите корректную цену и описание')
+                flash('Введите корректную цену и описание', 'error')
         return render_template('edit.html', plan=plan)
 
+    @app.post('/cart/<int:plan_id>/remove')
+    def remove(plan_id):
+        user = current_user()
+        if not user:
+            flash('Сначала войдите в аккаунт.', 'error')
+            return redirect(url_for('login'))
+        with engine.begin() as db:
+            result = db.execute(text('DELETE FROM cart_items WHERE user_id=:u AND subscription_id=:p'), {'u':user['id'], 'p':plan_id})
+        flash('Подписка удалена из корзины.' if result.rowcount else 'Подписка уже отсутствует в корзине.', 'success' if result.rowcount else 'error')
+        return redirect(url_for('cart'))
+
+    def error_page(code, message):
+        request.environ['easytask.error'] = True
+        return render_template('error.html', code=code, message=message), code
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        messages = {400:'Некорректный запрос. Обновите страницу и повторите действие.', 403:'У вас нет прав для этого действия.', 404:'Страница или подписка не найдена.', 405:'Этот способ обращения к странице не поддерживается.', 500:'Внутренняя ошибка. Попробуйте позже.'}
+        return error_page(error.code or 500, (error.description if error.code == 403 and error.description.startswith('Для рабочего') else messages.get(error.code, 'Не удалось выполнить запрос.')))
+
+    @app.errorhandler(SQLAlchemyError)
+    def database_error(error):
+        app.logger.error('Database operation failed: %s', type(error).__name__)
+        return error_page(503, 'База данных временно недоступна. Повторите попытку позже.')
+
+    @app.errorhandler(Exception)
+    def unexpected_error(error):
+        app.logger.exception('Unexpected application error')
+        return error_page(500, 'Внутренняя ошибка. Попробуйте позже.')
+
+    from workspace import install
+    install(app, engine, current_user)
     return app
 
 if __name__ == '__main__':
