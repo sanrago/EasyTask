@@ -1,0 +1,82 @@
+erDiagram
+    ROLES ||--o{ USERS : assigns
+    USERS ||--o{ USER_PHONES : has
+    PROJECTS ||--o{ TASKS : contains
+    USERS ||--o{ TASKS : assigned
+    PRIORITIES ||--o{ TASKS : defines
+    STATUSES ||--o{ TASKS : defines
+    TASKS ||--o{ TASK_TAGS : has
+    TAGS ||--o{ TASK_TAGS : classifies
+    TASKS ||--o{ COMMENTS : receives
+    USERS ||--o{ COMMENTS : writes
+    USERS ||--o{ DAILY_PLANS : owns
+    DAILY_PLANS ||--o{ DAILY_PLAN_TASKS : contains
+    TASKS ||--o{ DAILY_PLAN_TASKS : included
+
+    ROLES {
+        int id PK
+        string name UK
+    }
+    USERS {
+        int id PK
+        string full_name
+        string email UK
+        string password_hashpython -m alembic current
+        int role_id FK
+        bool is_active
+    }
+    USER_PHONES {
+        int id PK
+        int user_id FK
+        string phone UK
+    }
+    PROJECTS {
+        int id PK
+        string name UK
+        text description
+    }
+    PRIORITIES {
+        int id PK
+        string name UK
+        int level UK
+    }
+    STATUSES {
+        int id PK
+        string name UK
+    }
+    TASKS {
+        int id PK
+        date created_at
+        string title
+        int project_id FK
+        int assignee_id FK
+        int priority_id FK
+        int status_id FK
+    }
+    TAGS {
+        int id PK
+        string name UK
+    }
+    TASK_TAGS {
+        int task_id PK, FK
+        int tag_id PK, FK
+    }
+    COMMENTS {
+        int id PK
+        int task_id FK
+        int author_id FK
+        string author_name_snapshot
+        text body
+        datetime created_at
+    }
+    DAILY_PLANS {
+        int id PK
+        int user_id FK
+        date plan_date
+        datetime created_at
+    }
+    DAILY_PLAN_TASKS {
+        int daily_plan_id PK, FK
+        int task_id PK, FK
+        int position
+    }
